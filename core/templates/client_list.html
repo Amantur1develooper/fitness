@@ -2,8 +2,8 @@
 
 {% block content %}
 <div class="container mt-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1>Список клиентов</h1>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <h1 class="h2 mb-0">Список клиентов</h1>
         <a href="{% url 'add_client' %}" class="btn btn-success">
             <i class="bi bi-plus-circle"></i> Добавить клиента
         </a>
@@ -14,14 +14,16 @@
         <div class="card-body">
             <form method="get" class="row g-3">
                 <div class="col-md-6">
-                    <label for="search_name" class="form-label">Поиск по имени</label>
-                    <input type="text" class="form-control" id="search_name" name="search_name" 
-                           value="{{ request.GET.search_name }}" placeholder="Введите ФИО">
+                    <label for="search_name" class="form-label">Поиск по имени или телефону</label>
+                    <input type="search" class="form-control" id="search_name" name="search_name"
+                           value="{{ search_name }}" placeholder="Введите ФИО или телефон"
+                           autocomplete="off" autocapitalize="off" enterkeyhint="search">
                 </div>
                 <div class="col-md-4">
                     <label for="search_card" class="form-label">Поиск по номеру карты</label>
-                    <input type="text" class="form-control" id="search_card" name="search_card"
-                           value="{{ request.GET.search_card }}" placeholder="Введите номер карты">
+                    <input type="search" class="form-control" id="search_card" name="search_card"
+                           value="{{ search_card }}" placeholder="Введите номер карты"
+                           autocomplete="off" inputmode="numeric" enterkeyhint="search">
                 </div>
                 <div class="col-md-2 d-flex align-items-end">
                     <button type="submit" class="btn btn-primary w-100">
@@ -38,8 +40,8 @@
                 <tr>
                     <th>ФИО</th>
                     <th>Телефон</th>
-                    <th>Карта</th>
-                    <th>Пол</th>
+                    <th class="d-none d-md-table-cell">Карта</th>
+                    <th class="d-none d-md-table-cell">Пол</th>
                     <th>Действия</th>
                 </tr>
             </thead>
@@ -52,9 +54,9 @@
                         </a>
                     </td>
                     <td>{{ client.phone }}</td>
-                    <td>{{ client.card_id }}</td>
-                    <td>{{ client.get_gender_display }}</td>
-                    <td>
+                    <td class="d-none d-md-table-cell">{{ client.card_id|default_if_none:"—" }}</td>
+                    <td class="d-none d-md-table-cell">{{ client.get_gender_display|default_if_none:"—" }}</td>
+                    <td class="text-nowrap">
                         <a href="{% url 'edit_client' client.id %}" class="btn btn-sm btn-primary" title="Редактировать">
                             <i class="bi bi-pencil"></i>
                         </a>
@@ -71,5 +73,23 @@
             </tbody>
         </table>
     </div>
+
+    {% if page.has_other_pages %}
+    <nav class="d-flex justify-content-center align-items-center gap-2 mb-4">
+        {% if page.has_previous %}
+        <a class="btn btn-outline-secondary btn-sm"
+           href="?page={{ page.previous_page_number }}&search_name={{ search_name|urlencode }}&search_card={{ search_card|urlencode }}">
+            <i class="bi bi-chevron-left"></i> Назад
+        </a>
+        {% endif %}
+        <span class="text-muted small">Стр. {{ page.number }} из {{ page.paginator.num_pages }} ({{ page.paginator.count }} клиентов)</span>
+        {% if page.has_next %}
+        <a class="btn btn-outline-secondary btn-sm"
+           href="?page={{ page.next_page_number }}&search_name={{ search_name|urlencode }}&search_card={{ search_card|urlencode }}">
+            Вперёд <i class="bi bi-chevron-right"></i>
+        </a>
+        {% endif %}
+    </nav>
+    {% endif %}
 </div>
 {% endblock %}

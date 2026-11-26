@@ -1,6 +1,7 @@
 from datetime import timedelta
 from decimal import Decimal
 from django.db.models import Q
+from django.core.paginator import Paginator
 from django.shortcuts import render
 from django.shortcuts import render, redirect
 from django.contrib.auth import authenticate, login, logout
@@ -56,24 +57,35 @@ def protected_view(request):
 @login_required
 def client_list(request):
     # Получаем параметры поиска из GET-запроса
-    search_name = request.GET.get('search_name', '')
-    search_card = request.GET.get('search_card', '')
-    
+    search_name = request.GET.get('search_name', '').strip()
+    search_card = request.GET.get('search_card', '').strip()
+
     # Начинаем с базового QuerySet
     clients = Client.objects.filter(is_active=True)
-    
+
     # Применяем фильтры поиска
-    if search_name:
-        clients = clients.filter(full_name__icontains=search_name)
     if search_card:
         clients = clients.filter(card_id__icontains=search_card)
-    
+
     # Сортируем результаты
     clients = clients.order_by('full_name')
-    
+
+    # Поиск по имени или телефону фильтруем в Python: SQLite различает
+    # регистр кириллицы, и "айгуль" не находило "Айгуль"
+    if search_name:
+        query = ' '.join(search_name.split()).casefold()
+        clients = [
+            c for c in clients
+            if query in ' '.join(c.full_name.split()).casefold() or query in (c.phone or '')
+        ]
+
+    # По 50 клиентов на страницу, чтобы список не грузился целиком
+    page = Paginator(clients, 50).get_page(request.GET.get('page'))
+
     # Передаем в шаблон
     context = {
-        'clients': clients,
+        'clients': page,
+        'page': page,
         'title': 'Список клиентов',
         'search_name': search_name,
         'search_card': search_card
