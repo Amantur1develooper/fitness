@@ -124,52 +124,60 @@ def add_client(request):
     return render(request, 'core/client_form.html', context)
 
 
+@login_required
+@transaction.atomic
 def check_access(request):
-    if request.method == 'POST':
-        card_id = request.POST.get('card_id')
-        
-        try:
-            client = Client.objects.get(card_id=card_id, is_active=True)
-            active_memberships = Membership.objects.filter(
-                client=client,
-                is_active=True,
-                end_date__gte=timezone.now().date(),
-                remaining_visits__gt=0
-            ).order_by('end_date')
-            
-            if active_memberships.exists():
-                membership = active_memberships.first()
-                membership.remaining_visits -= 1
-                membership.save()
-                
-                Visit.objects.create(
-                    membership=membership,
-                    success=True
-                )
-                
-                return JsonResponse({
-                    'access': True,
-                    'client': client.full_name,
-                    'remaining': membership.remaining_visits
-                })
-            else:
-                Visit.objects.create(
-                    client=client,
-                    success=False,
-                    reason="Нет активного абонемента"
-                )
-                return JsonResponse({
-                    'access': False,
-                    'reason': "Нет активного абонемента"
-                })
-                
-        except Client.DoesNotExist:
-            return JsonResponse({
-                'access': False,
-                'reason': "Клиент не найден"
-            })
-    
-    return render(request, 'core/check_access.html')
+    """Вход по карте: списывает одно посещение и возвращает на главную."""
+    if request.method != 'POST':
+        return redirect('client_list')
+
+    card_id = (request.POST.get('card_id') or '').strip()
+    if not card_id:
+        messages.error(request, 'Введите или отсканируйте номер карты')
+        return redirect('client_list')
+
+    client = Client.objects.filter(card_id=card_id, is_active=True).first()
+    if client is None:
+        messages.error(request, f'Карта {card_id}: клиент не найден')
+        return redirect('client_list')
+
+    today = timezone.localdate()
+    client_memberships = Membership.objects.filter(client=client, is_active=True)
+    Membership.unfreeze_expired(client_memberships, today=today)
+
+    membership = (client_memberships.select_for_update()
+                  .filter(is_frozen=False, start_date__lte=today,
+                          end_date__gte=today, remaining_visits__gt=0)
+                  .order_by('end_date').first())
+
+    if membership:
+        membership.remaining_visits -= 1
+        membership.save(update_fields=['remaining_visits'])
+        Visit.objects.create(membership=membership, success=True)
+        messages.success(request, f'Вход разрешён: {client.full_name} — {membership.membership_type.name}, '
+                                  f'осталось посещений: {membership.remaining_visits} '
+                                  f'(до {membership.end_date:%d.%m.%Y})')
+        return redirect('client_list')
+
+    # Отказ: объясняем причину и записываем неудачную попытку на последний абонемент
+    last = client_memberships.order_by('-end_date').first()
+    if last is None:
+        reason = 'Нет активного абонемента'
+    elif last.is_frozen:
+        reason = f'Абонемент заморожен до {last.freeze_end_date:%d.%m.%Y}'
+    elif last.start_date > today:
+        reason = f'Абонемент начинает действовать с {last.start_date:%d.%m.%Y}'
+    elif last.end_date < today:
+        reason = f'Абонемент истёк {last.end_date:%d.%m.%Y}'
+    elif last.remaining_visits == 0:
+        reason = 'Не осталось посещений'
+    else:
+        reason = 'Нет активного абонемента'
+
+    if last is not None:
+        Visit.objects.create(membership=last, success=False, reason=reason)
+    messages.error(request, f'Вход запрещён: {client.full_name} — {reason}')
+    return redirect('client_list')
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -242,17 +250,14 @@ def client_detail(request, pk):
     
     
     # Авто-разморозка: если срок заморозки истёк — размораживаем
-    today = timezone.now().date()
-    for m in Membership.objects.filter(client=client, is_frozen=True, freeze_end_date__lte=today):
-        m.is_frozen = False
-        m.save()
+    Membership.unfreeze_expired(Membership.objects.filter(client=client))
 
     # Активные абонементы (включая замороженные, у которых мог истечь срок)
     active_memberships = Membership.objects.filter(
         client=client,
         is_active=True,
     ).filter(
-        Q(end_date__gte=timezone.now().date()) | Q(is_frozen=True)
+        Q(end_date__gte=timezone.localdate()) | Q(is_frozen=True)
     ).order_by('-start_date')
     
     # Все абонементы (для истории)
@@ -272,6 +277,10 @@ def client_detail(request, pk):
         membership_id = request.POST.get('membership_id')
         try:
             membership = Membership.objects.get(id=membership_id, client=client)
+            if membership.is_frozen:
+                messages.warning(request, f'Абонемент заморожен до {membership.freeze_end_date:%d.%m.%Y}. '
+                                          f'Чтобы отметить посещение, сначала разморозьте его.')
+                return redirect('client_detail', pk=client.id)
             if membership.remaining_visits > 0:
                 membership.remaining_visits -= 1
                 membership.save()
@@ -296,7 +305,7 @@ def client_detail(request, pk):
         if form.is_valid():
             membership = form.save(commit=False)
             membership.client = client
-            membership.purchase_date = timezone.now().date()
+            membership.purchase_date = timezone.localdate()
             membership.end_date = membership.start_date + timedelta(days=membership.membership_type.validity_days)
             membership.created_by = request.user
         # Устанавливаем original_price из цены типа абонемента
@@ -381,7 +390,7 @@ def client_detail(request, pk):
         'total_visits': total_visits,
         'total_visits2': total_visits2,
         'form': form,
-        'current_date': timezone.now().date(),
+        'current_date': timezone.localdate(),
     }
     return render(request, 'core/client_detail.html', context)
 
@@ -461,7 +470,7 @@ class ReportsView(TemplateView):
         context = super().get_context_data(**kwargs)
         
         # Устанавливаем даты по умолчанию (последние 30 дней)
-        end_date = timezone.now().date()
+        end_date = timezone.localdate()
         start_date = end_date - timedelta(days=30)
         
         context['start_date'] = start_date.strftime('%Y-%m-%d')
@@ -490,28 +499,33 @@ from datetime import timedelta
 def freeze_membership(request, pk):
     membership = get_object_or_404(Membership, pk=pk)
     if request.method == 'POST':
-        if membership.end_date < timezone.now().date():
+        today = timezone.localdate()
+        if membership.is_frozen:
+            messages.warning(request, 'Абонемент уже заморожен')
+            return redirect('client_detail', pk=membership.client.id)
+        if not membership.is_active:
+            messages.error(request, 'Нельзя заморозить неактивный абонемент')
+            return redirect('client_detail', pk=membership.client.id)
+        if membership.end_date < today:
             messages.error(request, 'Нельзя заморозить просроченный абонемент')
             return redirect('client_detail', pk=membership.client.id)
 
         try:
             freeze_duration = int(request.POST.get('freeze_duration', 7))
         except (ValueError, TypeError):
-            freeze_duration = 7
+            messages.error(request, 'Укажите срок заморозки числом')
+            return redirect('client_detail', pk=membership.client.id)
 
         if freeze_duration <= 0:
             messages.error(request, 'Срок заморозки должен быть больше 0 дней')
             return redirect('client_detail', pk=membership.client.id)
 
-        today = timezone.now().date()
-        membership.is_frozen = True
-        membership.freeze_start = today
-        membership.freeze_days = freeze_duration
-        membership.freeze_end_date = today + timedelta(days=freeze_duration)
-        membership.save()
+        membership.freeze(freeze_duration, today=today)
 
-        messages.success(request, f'Абонемент заморожен на {freeze_duration} дней. Срок будет продлён автоматически {membership.freeze_end_date.strftime("%d.%m.%Y")}.')
-        return redirect('client_detail', pk=membership.client.id)
+        messages.success(request, f'Абонемент заморожен на {freeze_duration} дн. '
+                                  f'Разморозится автоматически {membership.freeze_end_date:%d.%m.%Y}, '
+                                  f'срок действия продлится на дни заморозки.')
+    return redirect('client_detail', pk=membership.client.id)
 
 
 @login_required
@@ -525,22 +539,16 @@ def unfreeze_membership(request, pk):
         # При досрочной разморозке продлеваем только на фактические дни заморозки,
         # оставшиеся дни аннулируются
         planned_days = membership.freeze_days
-        if membership.freeze_start:
-            actual_days = (timezone.now().date() - membership.freeze_start).days
-            freeze_days = max(0, min(actual_days, planned_days))
-        else:
-            freeze_days = planned_days
+        used_days = membership.unfreeze()
 
-        membership.freeze_days = freeze_days
-        membership.is_frozen = False
-        membership.save()  # В save() автоматически продлится срок на freeze_days
-
-        if freeze_days < planned_days:
-            messages.success(request, f'Абонемент разморожен досрочно. Срок продлён на {freeze_days} дн. '
-                                      f'(фактически заморожен), оставшиеся {planned_days - freeze_days} дн. аннулированы.')
+        if used_days < planned_days:
+            messages.success(request, f'Абонемент разморожен досрочно. Срок продлён на {used_days} дн. '
+                                      f'(фактически заморожен), оставшиеся {planned_days - used_days} дн. аннулированы. '
+                                      f'Новая дата окончания: {membership.end_date:%d.%m.%Y}.')
         else:
-            messages.success(request, f'Абонемент разморожен. Срок продлён на {freeze_days} дней.')
-        return redirect('client_detail', pk=membership.client.id)
+            messages.success(request, f'Абонемент разморожен. Срок продлён на {used_days} дн. '
+                                      f'Новая дата окончания: {membership.end_date:%d.%m.%Y}.')
+    return redirect('client_detail', pk=membership.client.id)
 
 @login_required
 def refund_membership(request, pk):

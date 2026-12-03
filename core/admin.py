@@ -94,7 +94,16 @@ class MembershipAdmin(admin.ModelAdmin):
                    'remaining_visits', 'is_active', 'is_frozen')
     list_filter = ('is_active', 'is_frozen', 'membership_type', 'start_date')
     search_fields = ('client__full_name', 'client__phone', 'client__card_id')
-    readonly_fields = ('purchase_date',)
+    readonly_fields = ('purchase_date', 'is_frozen', 'freeze_start', 'freeze_days', 'freeze_end_date')
+    actions = ['unfreeze_selected']
+
+    @admin.action(description='Разморозить выбранные абонементы')
+    def unfreeze_selected(self, request, queryset):
+        count = 0
+        for m in queryset.filter(is_frozen=True):
+            m.unfreeze()
+            count += 1
+        self.message_user(request, f'Разморожено абонементов: {count}')
     # inlines = [VisitInline, PaymentInline]
     inlines = [VisitInline, ]
     fieldsets = (
@@ -102,7 +111,12 @@ class MembershipAdmin(admin.ModelAdmin):
             'fields': ('client', 'membership_type', 'purchase_date')
         }),
         ('Срок действия', {
-            'fields': ('start_date', 'end_date', 'is_active', 'is_frozen', 'frozen_days')
+            'fields': ('start_date', 'end_date', 'is_active')
+        }),
+        ('Заморозка', {
+            'fields': ('is_frozen', 'freeze_start', 'freeze_days', 'freeze_end_date'),
+            'description': 'Заморозка меняется только кнопками в карточке клиента '
+                           'или действием «Разморозить» в списке абонементов.',
         }),
         ('Посещения', {
             'fields': ('remaining_visits',)

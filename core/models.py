@@ -1,5 +1,6 @@
 from datetime import timedelta
-from django.db import models
+from django.db import models, transaction
+from django.utils import timezone
 
 # Create your models here.
 # models.py
@@ -89,12 +90,49 @@ class Membership(models.Model):
             # Рассчитываем долг, если оплачено меньше
             if self.paid_amount < (self.original_price - getattr(self, 'discount_amount', 0)):
                 self.debt_amount = (self.original_price - getattr(self, 'discount_amount', 0))-  self.paid_amount
-        if self.pk and not self.is_frozen and self.freeze_days > 0:
-            self.end_date += timedelta(days=self.freeze_days)
-            self.freeze_days = 0
-            self.freeze_start = None
-            self.freeze_end_date = None
         super().save(*args, **kwargs)
+
+    # ---------- Заморозка ----------
+
+    def freeze(self, days, today=None):
+        """Замораживает абонемент на days дней начиная с today."""
+        today = today or timezone.localdate()
+        self.is_frozen = True
+        self.freeze_start = today
+        self.freeze_days = days
+        self.freeze_end_date = today + timedelta(days=days)
+        self.save(update_fields=['is_frozen', 'freeze_start', 'freeze_days', 'freeze_end_date'])
+
+    def unfreeze(self, today=None):
+        """
+        Размораживает абонемент и продлевает срок на фактически
+        использованные дни заморозки (не больше запланированных).
+        Возвращает число дней, на которое продлён абонемент.
+        """
+        if not self.is_frozen:
+            return 0
+        today = today or timezone.localdate()
+        planned = self.freeze_days
+        if self.freeze_start:
+            used = max(0, min((today - self.freeze_start).days, planned))
+        else:
+            used = planned
+        self.end_date += timedelta(days=used)
+        self.is_frozen = False
+        self.freeze_start = None
+        self.freeze_days = 0
+        self.freeze_end_date = None
+        self.save(update_fields=['end_date', 'is_frozen', 'freeze_start', 'freeze_days', 'freeze_end_date'])
+        return used
+
+    @classmethod
+    def unfreeze_expired(cls, queryset=None, today=None):
+        """Автоматически размораживает абонементы, у которых закончился срок заморозки."""
+        today = today or timezone.localdate()
+        qs = queryset if queryset is not None else cls.objects.all()
+        with transaction.atomic():
+            for m in qs.select_for_update().filter(is_frozen=True, freeze_end_date__lte=today):
+                m.unfreeze(today=today)
     # def save(self, *args, **kwargs):
     #     if not self.pk:  # При создании
     #         self.remaining_visits = self.membership_type.visits_number

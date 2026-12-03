@@ -149,7 +149,7 @@
                                 <i class="bi bi-snow"></i> Заморожен с {{ membership.freeze_start|date:"d.m.Y" }}
                                 {% if membership.freeze_end_date %}
                                     до <strong>{{ membership.freeze_end_date|date:"d.m.Y" }}</strong>
-                                    ({{ membership.freeze_days }} дн.) — срок продлится автоматически
+                                    ({{ membership.freeze_days }} дн.) — разморозится автоматически, срок продлится
                                 {% endif %}
                             </div>
                             {% endif %}
@@ -217,7 +217,8 @@
                                 <form method="post" class="flex-grow-1">
                                     {% csrf_token %}
                                     <input type="hidden" name="membership_id" value="{{ membership.id }}">
-                                    <button type="submit" name="mark_visit" class="btn btn-primary btn-sm w-100">
+                                    <button type="submit" name="mark_visit" class="btn btn-primary btn-sm w-100"
+                                            {% if membership.is_frozen %}disabled title="Абонемент заморожен"{% endif %}>
                                         <i class="bi bi-check-circle"></i> Посещение
                                     </button>
                                 </form>
