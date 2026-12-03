@@ -217,7 +217,7 @@
                                 <form method="post" class="flex-grow-1">
                                     {% csrf_token %}
                                     <input type="hidden" name="membership_id" value="{{ membership.id }}">
-                                    <button type="submit" name="mark_visit" class="btn btn-primary btn-sm w-100"
+                                    <button type="submit" name="mark_visit" class="btn btn-primary btn-sm w-100 js-once"
                                             {% if membership.is_frozen %}disabled title="Абонемент заморожен"{% endif %}>
                                         <i class="bi bi-check-circle"></i> Посещение
                                     </button>
@@ -246,15 +246,24 @@
                                     <th>Дата</th>
                                     
                                     <th>абонемент</th>
-                                  
-                                   
+                                    <th></th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for membership in total_visits2 %}
                                 <tr>
-                                    <td>{{ membership.visit_time }}</td>
+                                    <td>{{ membership.visit_time|date:"d.m.Y H:i" }}</td>
                                     <td>{{ membership.membership }}</td>
+                                    <td class="text-end">
+                                        <form method="post" class="d-inline"
+                                              onsubmit="return confirm('Отменить посещение от {{ membership.visit_time|date:"d.m.Y H:i" }}? Занятие вернётся на абонемент.');">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="visit_id" value="{{ membership.id }}">
+                                            <button type="submit" name="cancel_visit" class="btn btn-outline-danger btn-sm">
+                                                <i class="bi bi-x-circle"></i> Отменить
+                                            </button>
+                                        </form>
+                                    </td>
                                     {% comment %} <td>{{ membership.purchase_date|date:"d.m.Y" }}</td> {% endcomment %}
                                     {% comment %} <td>
                                         {{ membership.start_date|date:"d.m.Y" }}<br>
@@ -451,6 +460,17 @@ document.addEventListener('DOMContentLoaded', function() {
             document.getElementById('refundMembershipName').textContent = button.getAttribute('data-membership-name');
         });
     }
+
+    // Защита от двойного нажатия кнопки «Посещение»
+    document.querySelectorAll('button.js-once').forEach(function(btn) {
+        btn.form.addEventListener('submit', function() {
+            // name кнопки нужен серверу, поэтому передаём его скрытым полем перед блокировкой
+            const hidden = document.createElement('input');
+            hidden.type = 'hidden'; hidden.name = btn.name; hidden.value = '1';
+            btn.form.appendChild(hidden);
+            setTimeout(function() { btn.disabled = true; }, 0);
+        });
+    });
 
     // Обновление информации о цене при выборе типа абонемента
     const membershipTypeSelect = document.getElementById('id_membership_type');

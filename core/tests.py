@@ -140,3 +140,50 @@ class CheckAccessTests(TestCase):
 
     def test_get_redirects_to_main(self):
         self.assertRedirects(self.client.get(reverse('check_access')), reverse('client_list'))
+
+
+class VisitCancelTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('admin', password='pass')
+        self.client.force_login(self.user)
+        self.person = Client.objects.create(full_name='Тест Клиент', phone='0700')
+        mtype = MembershipType.objects.create(name='Месяц', visits_number=12,
+                                              validity_days=30, price=1000)
+        today = date.today()
+        self.m = Membership.objects.create(
+            client=self.person, membership_type=mtype,
+            start_date=today, end_date=today + timedelta(days=30),
+            remaining_visits=12, original_price=1000, paid_amount=1000,
+        )
+        self.url = reverse('client_detail', args=[self.person.pk])
+
+    def _mark(self):
+        return self.client.post(self.url, {'mark_visit': '1', 'membership_id': self.m.pk})
+
+    def test_double_click_counts_once(self):
+        self._mark()
+        self._mark()
+        self.m.refresh_from_db()
+        self.assertEqual(self.m.remaining_visits, 11)
+        self.assertEqual(Visit.objects.count(), 1)
+
+    def test_cancel_visit_returns_lesson(self):
+        self._mark()
+        visit = Visit.objects.get()
+        self.client.post(self.url, {'cancel_visit': '1', 'visit_id': visit.pk})
+        self.m.refresh_from_db()
+        self.assertEqual(self.m.remaining_visits, 12)
+        self.assertFalse(Visit.objects.exists())
+
+    def test_cancel_other_clients_visit_is_ignored(self):
+        other = Client.objects.create(full_name='Другой', phone='0701')
+        self._mark()
+        visit = Visit.objects.get()
+        self.client.post(reverse('client_detail', args=[other.pk]),
+                         {'cancel_visit': '1', 'visit_id': visit.pk})
+        self.assertTrue(Visit.objects.filter(pk=visit.pk).exists())
+
+    def test_history_page_shows_cancel_button(self):
+        self._mark()
+        resp = self.client.get(self.url)
+        self.assertContains(resp, 'name="cancel_visit"')

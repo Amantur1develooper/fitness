@@ -271,15 +271,43 @@ def client_detail(request, pk):
     total_visits2 = Visit.objects.filter(
         membership__client=client,
         success=True
-    )
+    ).select_related('membership__membership_type').order_by('-visit_time')
+
+    # Отмена ошибочно отмеченного посещения: удаляем визит и возвращаем занятие
+    if request.method == 'POST' and 'cancel_visit' in request.POST:
+        visit = Visit.objects.filter(
+            id=request.POST.get('visit_id'), membership__client=client, success=True
+        ).select_related('membership').first()
+        if visit is None:
+            messages.error(request, 'Посещение не найдено или уже отменено')
+        else:
+            membership = Membership.objects.select_for_update().get(pk=visit.membership_id)
+            visit_time = timezone.localtime(visit.visit_time)
+            visit.delete()
+            membership.remaining_visits = min(
+                membership.remaining_visits + 1, membership.membership_type.visits_number
+            )
+            membership.save(update_fields=['remaining_visits'])
+            messages.success(request, f'Посещение от {visit_time:%d.%m.%Y %H:%M} отменено, '
+                                      f'занятие возвращено. Осталось: {membership.remaining_visits}')
+        return redirect('client_detail', pk=client.id)
+
     # Обработка отметки посещения
     if request.method == 'POST' and 'mark_visit' in request.POST:
         membership_id = request.POST.get('membership_id')
         try:
-            membership = Membership.objects.get(id=membership_id, client=client)
+            membership = Membership.objects.select_for_update().get(id=membership_id, client=client)
             if membership.is_frozen:
                 messages.warning(request, f'Абонемент заморожен до {membership.freeze_end_date:%d.%m.%Y}. '
                                           f'Чтобы отметить посещение, сначала разморозьте его.')
+                return redirect('client_detail', pk=client.id)
+            # Защита от двойного нажатия: второе посещение по тому же абонементу в течение 2 минут не засчитываем
+            recent = Visit.objects.filter(
+                membership=membership, success=True,
+                visit_time__gte=timezone.now() - timedelta(minutes=2),
+            ).exists()
+            if recent:
+                messages.warning(request, 'Посещение уже отмечено только что — повторное нажатие не засчитано.')
                 return redirect('client_detail', pk=client.id)
             if membership.remaining_visits > 0:
                 membership.remaining_visits -= 1
