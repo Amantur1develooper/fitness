@@ -9,26 +9,6 @@
         </a>
     </div>
     
-    <!-- Вход по карте -->
-    <div class="card mb-4 border-primary">
-        <div class="card-body">
-            <form method="post" action="{% url 'check_access' %}" class="row g-2 align-items-end">
-                {% csrf_token %}
-                <div class="col-md-10">
-                    <label for="card_id" class="form-label"><i class="bi bi-credit-card-2-front"></i> Вход по карте</label>
-                    <input type="text" class="form-control form-control-lg" id="card_id" name="card_id"
-                           placeholder="Отсканируйте или введите номер карты" required autofocus
-                           autocomplete="off" inputmode="numeric" enterkeyhint="go">
-                </div>
-                <div class="col-md-2">
-                    <button type="submit" class="btn btn-primary btn-lg w-100">
-                        <i class="bi bi-door-open"></i> Впустить
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-
     <!-- Форма поиска -->
     <div class="card mb-4">
         <div class="card-body">
